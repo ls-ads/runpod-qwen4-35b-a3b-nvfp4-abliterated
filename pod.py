@@ -88,7 +88,9 @@ def pod_id(settings):
 
 
 def pod_summary(pod):
-    return {key: pod.get(key) for key in ("id", "name", "status", "dataCenterId", "image", "costPerHr")}
+    summary = {key: pod.get(key) for key in ("id", "name", "status", "dataCenterId", "image")}
+    summary["costPerHr"] = pod.get("cost")
+    return summary
 
 
 def pod_env(settings):
@@ -145,7 +147,7 @@ def deploy(settings):
     if settings.get("RUNPOD_STOP_AT"):
         payload["stopAt"] = settings["RUNPOD_STOP_AT"]
     started = time.time()
-    pod = api(settings, "/pods", payload)["pod"]
+    pod = api(settings, "/pods", payload)
     save(pod["id"], started)
     print(json.dumps(pod_summary(pod), indent=2))
 
@@ -165,7 +167,7 @@ def port(settings):
 
 
 def tunnel(settings, path):
-    pod = api(settings, path)["pod"]
+    pod = api(settings, path)
     direct = (pod.get("ssh") or {}).get("direct")
     if not direct:
         raise RuntimeError("Direct SSH is unavailable. Wait for the Pod to start or check its TCP mapping.")
@@ -338,7 +340,7 @@ def main():
         current = pod_id(settings)
         path = "/pods/" + quote(current, safe="")
         if command == "status":
-            print(json.dumps(pod_summary(api(settings, path)["pod"]), indent=2))
+            print(json.dumps(pod_summary(api(settings, path)), indent=2))
         elif command == "tunnel":
             return tunnel(settings, path)
         elif command == "diagnose":
@@ -355,7 +357,7 @@ def main():
                 STATE.unlink(missing_ok=True)
             elif command in {"start", "restart"}:
                 save(current, started)
-            print(json.dumps(pod_summary(result["pod"]), indent=2) if "pod" in result else command)
+            print(json.dumps(pod_summary(result), indent=2) if "id" in result else command)
     return 0
 
 
