@@ -4,14 +4,97 @@ Serve the pinned satellitedown Qwen4-35B-A3B NVFP4 Abliterated v3 checkpoint wit
 
 ## Set up and deploy
 
-1. Install Python 3.10+, OpenSSH, Git, and OpenCode locally. Add your **public** SSH key under Runpod account credentials. Copy `.env.example` to `.env` (`Copy-Item .env.example .env` in PowerShell). Fill in `RUNPOD_API_KEY`, `RUNPOD_DATACENTER`, and a fresh `QW_API_KEY`. Keep the private SSH key in your SSH directory and set its path in `.env`. The public checkpoint and drafter normally need no Hugging Face token. [Runpod credentials](https://docs.runpod.io/get-started/credentials.md)
-2. Use the GHCR image digest already set in `.env.example`. The **Build inference image** workflow compiles qwengine for Blackwell ahead of time and publishes the image. When upgrading, copy the new digest from the workflow summary into `RUNPOD_IMAGE`. Set `RUNPOD_REGISTRY_ID` if you use a private registry image. [Image builds](https://github.com/ls-ads/runpod-qwen4-35b-a3b-nvfp4-abliterated/actions/workflows/image.yml)
-3. Run `python pod.py volume-create` once, or inspect existing volumes with `python pod.py volumes`. Set `RUNPOD_VOLUME_ID` to the chosen volume ID. The Pod and volume must be in the same data center. Start at the default 75 GB Standard tier. [Runpod network volumes](https://docs.runpod.io/storage/network-volumes)
-4. Run `python pod.py deploy` to allocate a **billable** Pod. Use `python pod.py status` to monitor provisioning. Run `python pod.py tunnel` once direct SSH becomes available, and leave it open. It obtains the Pod's current SSH host key through the authenticated Runpod control plane and requires that key during SSH. [Runpod direct SSH](https://docs.runpod.io/pods/configuration/use-ssh.md) · [Runpod Pod exec](https://docs.runpod.io/api-reference-v2/pods/run-a-command-in-a-pod.md)
-5. In another terminal, run `python pod.py wait --timeout 1800` and then `python pod.py smoke`. The smoke test checks auth rejection, model discovery, streamed text, and a structured tool call using synthetic data.
-6. Launch OpenCode in the local directory containing the documents you want it to read, using `python /path/to/this/repo/pod.py opencode`. The launcher sets this Runpod model as the default and small model, disables sharing, and denies shell, edits, web fetch, and web search in its profile. Start in a clean workspace without third-party OpenCode plugins or MCP integrations, and verify the active model with a synthetic document before using private files. [OpenCode custom providers](https://opencode.ai/docs/providers/) · [OpenCode configuration](https://opencode.ai/docs/config/)
+These steps were tested from Windows PowerShell with Python 3.10+, Git, OpenSSH, and OpenCode. Run the commands from the repository folder. On Linux or macOS, use `cp` for the `.env` copy and `cat` to display the public key.
 
-Only SSH is published. The API binds to loopback on both ends and also requires its own bearer token. Files stay in your local workspace, while any text OpenCode includes in a request is processed in plaintext by your Pod. OpenCode can retain local session history. Treat your Runpod account, Pod, and laptop as trusted, keep prompts out of troubleshooting logs, and keep documents outside the public repository. The network volume is for public model artifacts. The Hugging Face token, if set, is used by the downloader and removed from the inference process environment.
+### 1. Clone and set up credentials
+
+```powershell
+git clone https://github.com/ls-ads/runpod-qwen4-35b-a3b-nvfp4-abliterated.git
+cd runpod-qwen4-35b-a3b-nvfp4-abliterated
+Copy-Item .env.example .env
+```
+
+If you already have a checkout, use its existing folder. Preserve an existing `.env`. Git ignores this file.
+
+| Entry | Where it comes from | What it does |
+| --- | --- | --- |
+| `RUNPOD_API_KEY` | Runpod Console → Settings → API Keys | Manages the Pod and volume and lets the CLI retrieve the Pod’s SSH host key. |
+| `SSH_KEY_PATH` | Path to the existing local OpenSSH private key. On Windows, `~/.ssh/id_ed25519` resolves to `C:\Users\<you>\.ssh\id_ed25519`. | Authenticates you to the Pod. Register the corresponding `.pub` key under Runpod Console → Settings → SSH Public Keys. |
+| `QW_API_KEY` | A random token you generate locally | Authenticates requests to the model API. Both deploy and the OpenCode launcher read it from `.env`. |
+
+Generate the inference token and paste the output after `QW_API_KEY=` in `.env`:
+
+```powershell
+python -c "import secrets; print(secrets.token_urlsafe(32))"
+```
+
+Use an existing SSH key pair, or generate a new pair with `ssh-keygen -t ed25519` if you need one. To see the public key and its fingerprint:
+
+```powershell
+Get-Content "$env:USERPROFILE\.ssh\id_ed25519.pub"
+ssh-keygen -lf "$env:USERPROFILE\.ssh\id_ed25519.pub"
+```
+
+Compare the `ssh-ed25519` public-key line with the registered key in Runpod. If it already matches, skip registration. We reused an existing WSL key by copying the pair into Windows `.ssh`, restricting private-key access to the Windows user, and confirming the registered public key matched. You can also run the CLI from WSL and use the original WSL key. Leave `RUNPOD_IMAGE` set to the published digest. The public model and drafter can be downloaded with `HF_TOKEN` blank. [Runpod credentials](https://docs.runpod.io/get-started/credentials) · [Image builds](https://github.com/ls-ads/runpod-qwen4-35b-a3b-nvfp4-abliterated/actions/workflows/image.yml)
+
+### 2. Pick a data center and create the cache volume
+
+In Runpod’s **Deploy a Pod** form, choose **Secure Cloud → RTX 5090** and check the **Location / Data Center** selector. Put the exact location ID in `RUNPOD_DATACENTER`. We preferred the US and chose `EUR-NO-1` when it showed low stock. Global stock and location-level stock can differ, and both can change between checking and deploying. [Runpod GPU inventory](https://www.runpod.io/gpu-models)
+
+```powershell
+python pod.py volume-create
+```
+
+Copy the `id` inside `networkVolume` from the response into `RUNPOD_VOLUME_ID`. We used the default **75 GB Standard** volume. Use `python pod.py volumes` to find an existing ID and reuse it. The Pod and volume must be in the same data center, and the volume starts billing independently of GPU allocation. [Runpod network volumes](https://docs.runpod.io/storage/network-volumes)
+
+### 3. Deploy and verify GPU allocation
+
+```powershell
+python pod.py deploy
+python pod.py status
+```
+
+The CLI records the Pod ID in `.runpod/pod.json`. Our first attempts returned HTTP 400 when matching capacity disappeared. A later retry succeeded with the original volume. If creation reports an error, check the Runpod Pods page before retrying so you avoid duplicates. If a matching Pod already exists, set `RUNPOD_POD_ID` in `.env` and use `status` to verify it.
+
+`RUNNING` means Runpod allocated compute. The model still needs to download and verify roughly 47 GB on the first boot, then load the weights. Watch the Pod’s console logs. `python pod.py diagnose` can also verify the GPU, driver, memory, and mounted storage once container commands are available.
+
+### 4. Connect, wait, and test
+
+In the first terminal, open the tunnel once direct SSH becomes available, and leave it running:
+
+```powershell
+python pod.py tunnel
+```
+
+The CLI obtains the current SSH address and host key through the authenticated Runpod API. If direct SSH is unavailable just after allocation, give the container time to start and rerun the tunnel command. [Runpod direct SSH](https://docs.runpod.io/pods/configuration/use-ssh.md)
+
+In another terminal in the checkout:
+
+```powershell
+python pod.py wait --timeout 1800
+python pod.py smoke
+```
+
+The smoke test checks inference authentication, model discovery, streamed text, and a structured tool call with synthetic input. All four checks passed on the first Secure Cloud 5090 deployment in `EUR-NO-1`. The first successful readiness check was about 4 minutes after the successful allocation request, including time to open the tunnel. Treat that as one observation. To use your documents, launch OpenCode **from the local directory containing them**, using the full path to the repo’s script:
+
+```powershell
+python C:\path\to\runpod-qwen4-35b-a3b-nvfp4-abliterated\pod.py opencode
+```
+
+The launcher selects the Runpod model, disables sharing, and denies shell, edits, web fetch, and web search in its profile. Use a workspace without third-party OpenCode plugins or MCP integrations, and start with a synthetic document. Image attachments have yet to be validated in this setup. [OpenCode custom providers](https://opencode.ai/docs/providers/) · [OpenCode configuration](https://opencode.ai/docs/config/)
+
+### What SSH protects
+
+```text
+OpenCode -> HTTP on local 127.0.0.1:8004 -> encrypted SSH -> Pod-local HTTP -> qwengine
+```
+
+SSH checks the Pod’s host key and authenticates you with your registered SSH key. It forwards the response as chunks arrive, including Server-Sent Events. The API stays on loopback and also checks `QW_API_KEY`. OpenCode keeps the same local URL across Pod address changes. A dropped SSH connection interrupts any active stream. [OpenSSH local forwarding](https://man.openbsd.org/ssh#-L)
+
+HTTPS also encrypts data in transit. Runpod’s public Pod proxy leaves application authentication to the app. SSH keeps the inference port unpublished and bypasses that proxy’s documented timeout. [Runpod port exposure](https://docs.runpod.io/pods/configuration/expose-ports)
+
+Your files stay in your local workspace. Excerpts and attachments that OpenCode includes in a request are readable by the model server while it processes them. Use local inference for documents that must stay within hardware you control. OpenCode can retain local session history. Keep private files outside the public repo and use the network volume for model artifacts. [Runpod data security](https://docs.runpod.io/references/security-and-compliance)
+
 
 ## Operate the Pod
 
