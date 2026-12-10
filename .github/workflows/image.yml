@@ -29,4 +29,5 @@ jobs:
             ghcr.io/${{ github.repository }}:${{ github.sha }}
       - env:
           DIGEST: ${{ steps.image.outputs.digest }}
-        run: printf 'Image digest: `%s`\n' "$DIGEST" >> "$GITHUB_STEP_SUMMARY"
+        run: |
+          printf 'Image digest: `%s`\n' "$DIGEST" >> "$GITHUB_STEP_SUMMARY"
