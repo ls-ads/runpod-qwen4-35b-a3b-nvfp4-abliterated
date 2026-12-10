@@ -1,0 +1,5 @@
+*
+!deploy/
+!deploy/bootstrap-toolkit.py
+!deploy/start.sh
+!deploy/model-cache.py
