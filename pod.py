@@ -41,18 +41,18 @@ def required(settings, name):
     return value
 
 
-def request(url, key, body=None, *, opener=urlopen, timeout=30):
+def request(url, key, body=None, *, opener=urlopen, timeout=30, method=None):
     headers = {"Authorization": f"Bearer {key}"} if key else {}
     data = None
     if body is not None:
         headers["Content-Type"] = "application/json"
         data = json.dumps(body).encode()
-    return opener(Request(url, data=data, headers=headers), timeout=timeout)
+    return opener(Request(url, data=data, headers=headers, method=method), timeout=timeout)
 
 
-def api(settings, path, body=None):
+def api(settings, path, body=None, *, method=None):
     try:
-        with request(API + path, required(settings, "RUNPOD_API_KEY"), body) as response:
+        with request(API + path, required(settings, "RUNPOD_API_KEY"), body, method=method) as response:
             raw = response.read()
             return json.loads(raw) if raw else {}
     except HTTPError as error:
@@ -271,7 +271,7 @@ def smoke(settings):
     print(f"Auth, model discovery, streaming and tool calling passed. Smoke TTFT {first:.3f}s.")
 
 
-def opencode(settings, arguments):
+def opencode(settings, arguments, *, vision=False):
     key = required(settings, "QW_API_KEY")
     context = int(settings.get("QW_CONTEXT", "32768"))
     profile = {
@@ -287,6 +287,9 @@ def opencode(settings, arguments):
             "options": {"baseURL": f"http://127.0.0.1:{port(settings)}/v1",
                         "apiKey": "{env:QW_API_KEY}"},
             "models": {MODEL: {"name": "Qwen4 35B A3B",
+                               "attachment": vision,
+                               "modalities": {"input": ["text", "image"] if vision else ["text"],
+                                              "output": ["text"]},
                                "limit": {"context": context, "output": 4096}}},
         }},
     }

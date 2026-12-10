@@ -2,6 +2,17 @@
 
 Serve the pinned satellitedown Qwen4-35B-A3B NVFP4 Abliterated v3 checkpoint with qwengine on one Secure Cloud GPU Pod. OpenCode uses the streaming OpenAI Chat Completions API through an SSH tunnel. The first deployment downloads and verifies roughly 47 GB of weights and draft files onto a reusable network volume. Subsequent starts reuse those files.
 
+## Experimental vLLM vision runtime
+
+The `experiment/vllm-vision` branch serves the same pinned NVFP4 checkpoint with vLLM. It links the verified model shards already on the mounted volume, downloads the pinned processor and tokenizer metadata, and keeps the existing SSH and inference credentials. The initial profile uses 8,192 context tokens, one active sequence, up to two images per prompt, and eager execution. Video input is disabled for this test.
+
+1. Keep the existing `.env` and the original qwengine digest in `RUNPOD_IMAGE`.
+2. Get the image digest from the **Build vLLM vision image** action and run `python vision.py switch ghcr.io/ls-ads/runpod-qwen4-35b-a3b-nvfp4-abliterated@sha256:<digest>`. This updates the current Pod and interrupts service while the container changes. The GPU and attached model volume are reused.
+3. Reopen `python pod.py tunnel`. In a second terminal, run `python pod.py wait --timeout 1800` and `python vision.py smoke`. The smoke test checks authenticated text, one small image, one larger image, two images, and the configured image-count limit using generated color swatches.
+4. Launch the image-enabled profile with `python vision.py opencode` from the directory containing the files you want OpenCode to see. Use `python vision.py restore` to restore the original image, then reopen the SSH tunnel.
+
+The test uses vLLM's Qwen4 image and the checkpoint's native vision processor. Visual constraints and latency need validation on the deployed GPU. [vLLM Qwen4 recipe](https://recipes.vllm.ai/Qwen/Qwen4-35B-A3B) · [Checkpoint details](https://huggingface.co/satellitedown/Qwen4-35B-A3B-NVFP4-Abliterated)
+
 ## Set up and deploy
 
 These steps were tested from Windows PowerShell with Python 3.10+, Git, OpenSSH, and OpenCode. Run the commands from the repository folder. On Linux or macOS, use `cp` for the `.env` copy and `cat` to display the public key.
