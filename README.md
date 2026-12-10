@@ -131,3 +131,19 @@ Each strategy defaults to 90 seconds. Inputs are synthetic with seed 42 and use 
 - Record p50/p95 time to first token (TTFT), inter-token latency, end-to-end latency, achieved request rate, output tokens/sec, actual token counts, and failed requests. Rising TTFT with longer input points toward prefill or embedding-table I/O. Rising p95 TTFT under more streams with flat throughput points toward queueing. Compare default speculative decoding with `QW_SPEC=mtp` while holding settings and workloads constant.
 - For startup, time one clean volume fill separately from at least three cached restarts and three new Pods on the same populated volume. Record the Pod state-change time, cache hit/fill duration and engine start and ready timestamps from logs, and time to successful `wait`. The CLI time includes opening the local tunnel, so reconnect promptly and consistently or use console timestamps for stage comparisons. Keep image digest, storage tier, data center, host RAM, driver, and engine settings with the results.
 - Estimate compute cost using the actual Pod hourly rate × billable seconds ÷ 3,600. For sustained traffic, cost per million output tokens is hourly rate × 1,000,000 ÷ (3,600 × achieved output tokens/sec). Add storage and idle charges from Runpod billing. The break-even idle gap before stopping is roughly the next billed startup duration when the GPU rate is the same. Track time to usable service separately because capacity wait affects responsiveness.
+
+### Recorded RTX 5090 baseline
+
+Measured December 10, 2026, on one warm Secure Cloud RTX 5090 Pod in `EUR-NO-1`, using GuideLLM 0.9.0 in WSL over the SSH tunnel. The run used the image digest in `.env.example`, the pinned v3 checkpoint and DFlash2 drafter, and the default engine settings (32K context, `k8v8` KV, 4,096-token prefill chunks, automatic speculative decoding). Each test point ran once for 90 seconds with synthetic prompts, seed 42, temperature 0, and reasoning off.
+
+| Workload | Streams | TTFT p50 | TTFT p95 | End-to-end p95 | Output tok/s | Completed / errors / incomplete |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Short (256 input / 128 output budget) | 1 | 180 ms | 213 ms | 0.56 s | 251 | 185 / 0 / 1 |
+| Coding (4,096 / 256) | 1 | 539 ms | 757 ms | 1.33 s | 211 | 81 / 0 / 1 |
+| Document (16,384 / 256) | 1 | 1.59 s | 1.65 s | 2.33 s | 101 | 43 / 0 / 1 |
+| Concurrency sweep (4,096 / 256) | 1 | 526 ms | 555 ms | 1.21 s | 218 | 84 / 0 / 1 |
+| Concurrency sweep (4,096 / 256) | 2 | 1.01 s | 1.18 s | 1.88 s | 302 | 115 / 0 / 2 |
+| Concurrency sweep (4,096 / 256) | 4 | 2.58 s | 6.62 s | 7.03 s | 227 | 86 / 8 / 4 |
+| Concurrency sweep (4,096 / 256) | 8 | 5.64 s | 6.30 s | 6.86 s | 304 | 116 / 0 / 8 |
+
+TTFT is client-observed time to first token. Latency percentiles cover completed requests, and output throughput is aggregate across streams. Incomplete requests are reported separately from errors. The four-stream test logged seven disconnects and one HTTP 400. Their cause remains unverified. In this sweep, two streams raised throughput about 39% over one. Eight streams added about 1% throughput over two while raising median TTFT from 1.01 s to 5.64 s. Use repeated runs before drawing conclusions about reliability.
