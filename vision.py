@@ -12,30 +12,6 @@ import zlib
 import pod
 
 
-def switch(settings, image):
-    if not re.fullmatch(r"[a-z0-9./_-]+@sha256:[a-f0-9]{64}", image):
-        raise ValueError("Supply a container image pinned to a sha256 digest")
-    current = pod.pod_id(settings)
-    path = f"/pods/{current}"
-    previous = pod.api(settings, path)
-    if previous["image"] == image:
-        print("The Pod already uses that image.")
-        return
-    if previous["status"] != "RUNNING":
-        raise RuntimeError("Start the configured Pod before switching its image")
-    volume = pod.required(settings, "RUNPOD_VOLUME_ID")
-    if not any(m["volumeId"] == volume and m["path"] == "/runpod-volume"
-               for m in previous["mounts"]["network"]):
-        raise RuntimeError("The configured model volume is missing from the Pod")
-    print(f"Previous image: {previous['image']}", flush=True)
-    requested = time.time()
-    updated = pod.api(settings, path, {"image": image}, method="PATCH")
-    if updated["image"] != image:
-        raise RuntimeError("The Pod did not return the requested image")
-    pod.save(current, requested)
-    print(json.dumps(pod.pod_summary(updated), indent=2))
-
-
 def solid_png(rgb, size=64):
     def chunk(kind, body):
         return (struct.pack(">I", len(body)) + kind + body
@@ -106,9 +82,9 @@ def main():
     args = parser.parse_args()
     settings = pod.config()
     if args.command == "switch":
-        switch(settings, args.image)
+        pod.switch_image(settings, args.image)
     elif args.command == "restore":
-        switch(settings, pod.required(settings, "RUNPOD_IMAGE"))
+        pod.switch_image(settings, pod.runtime_image(settings, "qwengine"))
     elif args.command == "smoke":
         vision_smoke(settings)
     else:

@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: [Dockerfile, 'deploy/**', '.dockerignore', '.github/workflows/image.yml']
+    paths: [Dockerfile, 'deploy/bootstrap-toolkit.py', 'deploy/start.sh', 'deploy/model-cache.py']
 permissions:
   contents: read
   packages: write

@@ -1,17 +1,19 @@
 # Qwen4 NVFP4 on a Runpod RTX 5090
 
-Serve the pinned satellitedown Qwen4-35B-A3B NVFP4 Abliterated v3 checkpoint with qwengine on one Secure Cloud GPU Pod. OpenCode uses the streaming OpenAI Chat Completions API through an SSH tunnel. The first deployment downloads and verifies roughly 47 GB of weights and draft files onto a reusable network volume. Subsequent starts reuse those files.
+Serve the pinned satellitedown Qwen4-35B-A3B NVFP4 Abliterated v3 checkpoint with either qwengine or vLLM on one Secure Cloud RTX 5090 Pod. Both serve OpenCode through the same SSH tunnel and reuse the same model shards on a persistent volume.
 
-## Experimental vLLM vision runtime
+## Choose a runtime
 
-The `experiment/vllm-vision` branch serves the same pinned NVFP4 checkpoint with vLLM. It links the verified model shards already on the mounted volume, downloads the pinned processor and tokenizer metadata, and keeps the existing SSH and inference credentials. The initial profile uses 8,192 context tokens, one active sequence, up to two images per prompt, and eager execution. Video input is disabled for this test.
+| Runtime | Public GHCR tag | Tested configuration | First readiness observation |
+| --- | --- | --- | --- |
+| qwengine | `ghcr.io/ls-ads/runpod-qwen4-35b-a3b-nvfp4-abliterated:qwengine` | Text, 32,768 combined tokens, one active request with a FIFO queue, DFlash2 | About 4 minutes from allocation, including the first model download and tunnel setup |
+| vLLM | `ghcr.io/ls-ads/runpod-qwen4-35b-a3b-nvfp4-abliterated:vllm` | Text and images, 8,192 combined tokens, one active sequence, eager execution, two images per prompt | About 13½ minutes from the image switch, including the first image pull, weight loading, and kernel compilation |
 
-1. Keep the existing `.env` and the original qwengine digest in `RUNPOD_IMAGE`.
-2. Get the image digest from the **Build vLLM vision image** action and run `python vision.py switch ghcr.io/ls-ads/runpod-qwen4-35b-a3b-nvfp4-abliterated@sha256:<digest>`. This updates the current Pod and interrupts service while the container changes. The GPU and attached model volume are reused.
-3. Reopen `python pod.py tunnel`. In a second terminal, run `python pod.py wait --timeout 1800` and `python vision.py smoke`. The smoke test checks authenticated text, one small image, one larger image, two images, and the configured image-count limit using generated color swatches.
-4. Launch the image-enabled profile with `python vision.py opencode` from the directory containing the files you want OpenCode to see. Use `python vision.py restore` to restore the original image, then reopen the SSH tunnel.
+The two tags are siblings in one GHCR package. The CLI uses immutable digests from `.env.example` for reproducibility. Keep `RUNPOD_IMAGE` for qwengine and use `RUNPOD_VLLM_IMAGE` to override the tested vLLM image. Existing `.env` files can use the built-in vLLM digest without adding credentials. [Container package](https://github.com/ls-ads/runpod-qwen4-35b-a3b-nvfp4-abliterated/pkgs/container/runpod-qwen4-35b-a3b-nvfp4-abliterated) · [vLLM Qwen4 recipe](https://recipes.vllm.ai/Qwen/Qwen4-35B-A3B)
 
-The live RTX 5090 test in `EUR-NO-1` passed authentication, text, a 64×64 PNG, a 1024×1024 PNG, and two PNGs. The third attachment returned HTTP 400 as configured. The built image used digest `sha256:73bf5e873bea1e50f6cef2199c8963c6cc284c978325b0128478d7f1010fa02d`. The first switch took about 13½ minutes from the image change to the readiness check, including the container pull, four weight shards, and GPU kernel compilation. This smoke test covers color recognition and API limits using synthetic inputs. [Image build](https://github.com/ls-ads/runpod-qwen4-35b-a3b-nvfp4-abliterated/actions/runs/48662672089) · [vLLM Qwen4 recipe](https://recipes.vllm.ai/Qwen/Qwen4-35B-A3B)
+### Optional in-place switch
+
+You can choose either runtime at first deployment. To change an already running Pod, run `python pod.py switch vllm` or `python pod.py switch qwengine`. This replaces the container and interrupts active requests. Both commands keep the same Pod, network volume, and inference credentials. Reopen the SSH tunnel after a switch and wait for the new API before resuming work.
 
 ## Set up and deploy
 
@@ -61,7 +63,9 @@ Copy the `id` inside `networkVolume` from the response into `RUNPOD_VOLUME_ID`. 
 ### 3. Deploy and verify GPU allocation
 
 ```powershell
-python pod.py deploy
+# Choose one runtime for this Pod.
+python pod.py deploy --runtime qwengine
+# Or use: python pod.py deploy --runtime vllm
 python pod.py status
 ```
 
@@ -83,21 +87,23 @@ In another terminal in the checkout:
 
 ```powershell
 python pod.py wait --timeout 1800
-python pod.py smoke
+python pod.py smoke         # qwengine
+# Or use: python vision.py smoke  # vLLM
 ```
 
 The smoke test checks inference authentication, model discovery, streamed text, and a structured tool call with synthetic input. All four checks passed on the first Secure Cloud 5090 deployment in `EUR-NO-1`. The first successful readiness check was about 4 minutes after the successful allocation request, including time to open the tunnel. Treat that as one observation. To use your documents, launch OpenCode **from the local directory containing them**, using the full path to the repo’s script:
 
 ```powershell
-python C:\path\to\runpod-qwen4-35b-a3b-nvfp4-abliterated\pod.py opencode
+python C:\path\to\runpod-qwen4-35b-a3b-nvfp4-abliterated\pod.py opencode --runtime qwengine
+# Use --runtime vllm for image attachments.
 ```
 
-The launcher selects the Runpod model, disables sharing, and denies shell, edits, web fetch, and web search in its profile. Use a workspace without third-party OpenCode plugins or MCP integrations, and start with a synthetic document. Image attachments have yet to be validated in this setup. [OpenCode custom providers](https://opencode.ai/docs/providers/) · [OpenCode configuration](https://opencode.ai/docs/config/)
+The launcher selects the Runpod model, disables sharing, and denies shell, edits, web fetch, and web search in its profile. Use a workspace without third-party OpenCode plugins or MCP integrations, and start with a synthetic document or image. OpenCode correctly identified an attached synthetic PNG through vLLM. [OpenCode custom providers](https://opencode.ai/docs/providers/) · [OpenCode configuration](https://opencode.ai/docs/config/)
 
 ### What SSH protects
 
 ```text
-OpenCode -> HTTP on local 127.0.0.1:8004 -> encrypted SSH -> Pod-local HTTP -> qwengine
+OpenCode -> HTTP on local 127.0.0.1:8004 -> encrypted SSH -> Pod-local HTTP -> qwengine or vLLM
 ```
 
 SSH checks the Pod’s host key and authenticates you with your registered SSH key. It forwards the response as chunks arrive, including Server-Sent Events. The API stays on loopback and also checks `QW_API_KEY`. OpenCode keeps the same local URL across Pod address changes. A dropped SSH connection interrupts any active stream. [OpenSSH local forwarding](https://man.openbsd.org/ssh#-L)
@@ -124,7 +130,7 @@ After a start or restart, reopen the tunnel and run `wait`. Changes to the image
 
 - **Performance.** qwengine reads the native NVFP4 weights on Blackwell, serves streaming and tool calls, and can use the pinned DFlash2 drafter. On a 32 GB GPU it maps the large per-layer embedding table from storage. Runpod advertises about 35 GB system RAM for a 5090 configuration, close to qwengine's 32 GB minimum and below its 64 GB recommendation. Verify actual memory with `diagnose`. Begin at 32K context, FP8 KV (`k8v8`), and 4,096-token prefill chunks. The engine queues concurrent requests behind one active request, so measure queueing before increasing offered load. [qwengine requirements and runtime](https://github.com/satellitedown/qwengine/tree/c1a62a3a3608133bd67b91aabde4379273b08288) · [Runpod GPU inventory](https://www.runpod.io/gpu-models)
 - **Cold starts.** The compiled engine ships without weights. Model and draft files are pinned and verified on the first download. Warm starts check the verified cache marker and file sizes instead of rehashing every shard. Test Standard storage first and consider High Performance Storage in a supported location if cold or long-prompt runs indicate I/O pressure. Secure Cloud volume placement constrains which GPUs are available. [Runpod high-performance storage](https://docs.runpod.io/storage/high-performance-storage)
-- **Managed Hugging Face cache.** Runpod Cached Models stages Hub artifacts on Serverless hosts when available. Runpod reports that cache downloads are unbilled, and availability is best effort. FlashBoot is also a Serverless mechanism. This repo uses a Pod for SSH-only access and the specific qwengine runtime. A separate Serverless experiment makes sense for sporadic workloads when its endpoint and access model meet your privacy needs. Measure full request delay and cold-start success before switching, and confirm the exact checkpoint revision and DFlash2 availability. [Runpod Cached Models](https://docs.runpod.io/serverless/endpoints/model-caching) · [Runpod cold-start benchmarking](https://www.runpod.io/blog/benchmark-serverless-endpoint-choose-gpu)
+- **Managed Hugging Face cache.** Runpod Cached Models stages Hub artifacts on Serverless hosts when available. Runpod reports that cache downloads are unbilled, and availability is best effort. FlashBoot is also a Serverless mechanism. This repo uses a Pod for SSH-only access and a shared model volume. A separate Serverless experiment makes sense for sporadic workloads when its endpoint and access model meet your privacy needs. Measure full request delay and cold-start success before switching. [Runpod Cached Models](https://docs.runpod.io/serverless/endpoints/model-caching) · [Runpod cold-start benchmarking](https://www.runpod.io/blog/benchmark-serverless-endpoint-choose-gpu)
 
 ## Benchmark
 
@@ -134,7 +140,8 @@ Run GuideLLM 0.9.0 on Linux, macOS, or WSL. Its uvloop dependency prevents a nat
 | --- | --- |
 | `.venv/bin/python benchmark.py short` | 256 input / 128 output budget, one stream |
 | `.venv/bin/python benchmark.py coding` | 4,096 input / 256 output budget, one stream |
-| `.venv/bin/python benchmark.py document` | 16,384 input / 256 output budget, one stream |
+| `.venv/bin/python benchmark.py document` | 16,384 input / 256 output budget, one stream on qwengine |
+| `.venv/bin/python benchmark.py document --input-tokens 7168` | 7,168 input / 256 output budget, one stream on vLLM |
 | `.venv/bin/python benchmark.py concurrency` | 4,096 input / 256 output budget at 1, 2, 4, and 8 streams |
 
 Each strategy defaults to 90 seconds. Inputs are synthetic with seed 42 and use the checkpoint's verified tokenizer. Output lengths are budgets and can end earlier at EOS. Save the JSON, CSV, and metadata files under the ignored `benchmarks/` directory. Repeat each workload three times under the same conditions. Use `--reasoning low` for a separate production-like comparison. Benchmark completion is separate from model quality. Use `smoke` and a small set of public or synthetic tasks to track tool-call correctness and answer quality.
@@ -143,7 +150,7 @@ Each strategy defaults to 90 seconds. Inputs are synthetic with seed 42 and use 
 - For startup, time one clean volume fill separately from at least three cached restarts and three new Pods on the same populated volume. Record the Pod state-change time, cache hit/fill duration and engine start and ready timestamps from logs, and time to successful `wait`. The CLI time includes opening the local tunnel, so reconnect promptly and consistently or use console timestamps for stage comparisons. Keep image digest, storage tier, data center, host RAM, driver, and engine settings with the results.
 - Estimate compute cost using the actual Pod hourly rate × billable seconds ÷ 3,600. For sustained traffic, cost per million output tokens is hourly rate × 1,000,000 ÷ (3,600 × achieved output tokens/sec). Add storage and idle charges from Runpod billing. The break-even idle gap before stopping is roughly the next billed startup duration when the GPU rate is the same. Track time to usable service separately because capacity wait affects responsiveness.
 
-### Recorded RTX 5090 baseline
+### Recorded qwengine baseline
 
 Measured December 10, 2026, on one warm Secure Cloud RTX 5090 Pod in `EUR-NO-1`, using GuideLLM 0.9.0 in WSL over the SSH tunnel. The run used the image digest in `.env.example`, the pinned v3 checkpoint and DFlash2 drafter, and the default engine settings (32K context, `k8v8` KV, 4,096-token prefill chunks, automatic speculative decoding). Each test point ran once for 90 seconds with synthetic prompts, seed 42, temperature 0, and reasoning off.
 
@@ -158,3 +165,21 @@ Measured December 10, 2026, on one warm Secure Cloud RTX 5090 Pod in `EUR-NO-1`,
 | Concurrency sweep (4,096 / 256) | 8 | 5.64 s | 6.30 s | 6.86 s | 304 | 116 / 0 / 8 |
 
 TTFT is client-observed time to first token. Latency percentiles cover completed requests, and output throughput is aggregate across streams. Incomplete requests are reported separately from errors. The four-stream test logged seven disconnects and one HTTP 400. Their cause remains unverified. In this sweep, two streams raised throughput about 39% over one. Eight streams added about 1% throughput over two while raising median TTFT from 1.01 s to 5.64 s. Use repeated runs before drawing conclusions about reliability.
+
+### qwengine context and media limits
+
+On the same 5090, qwengine recovered three planted codes from the start, middle and end of synthetic prompts at every tested length. Each row is one streamed request with reasoning off.
+
+| Server-counted prompt tokens | First token | Exact codes recalled |
+| ---: | ---: | ---: |
+| 4,121 | 0.62 s | 3/3 |
+| 8,217 | 1.01 s | 3/3 |
+| 16,409 | 1.63 s | 3/3 |
+| 24,601 | 2.13 s | 3/3 |
+| 31,768 | 2.73 s | 3/3 |
+| 32,665 | 2.76 s | 3/3 |
+| 32,728 | 2.78 s | 3/3 |
+
+At 32,759 prompt tokens, the server generated nine tokens and ended with `finish_reason=length`, even with a 64-token output budget. Oversized input returned HTTP 400 `context_length_exceeded`. The 32,768-token ceiling includes chat formatting, tool definitions, conversation history and output.
+
+This qwengine build serves text only. The live endpoint rejected one or two small PNGs, a 1024×1024 PNG, WAV and MP4 with HTTP 400 `modality_not_supported`. An OpenCode PNG attachment surfaced the same rejection. Use extracted text for PDFs or choose vLLM for direct image input. [Pinned qwengine request handling](https://github.com/satellitedown/qwengine/blob/c1a62a3a3608133bd67b91aabde4379273b08288/src/serve/openai_chat_request.cpp)

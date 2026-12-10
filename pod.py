@@ -15,6 +15,8 @@ ROOT = Path(__file__).resolve().parent
 STATE = ROOT / ".runpod" / "pod.json"
 API = "https://api.runpod.io/v2"
 MODEL = "qwen4-35b-a3b"
+VLLM_IMAGE = ("ghcr.io/ls-ads/runpod-qwen4-35b-a3b-nvfp4-abliterated@"
+              "sha256:73bf5e873bea1e50f6cef2199c8963c6cc284c978325b0128478d7f1010fa02d")
 LOCAL_HTTP = build_opener(ProxyHandler({}))
 
 
@@ -120,13 +122,19 @@ def pod_env(settings):
     return env
 
 
-def deploy(settings):
+def runtime_image(settings, runtime):
+    if runtime == "vllm":
+        return settings.get("RUNPOD_VLLM_IMAGE") or VLLM_IMAGE
+    return required(settings, "RUNPOD_IMAGE")
+
+
+def deploy(settings, runtime="qwengine"):
     if settings.get("RUNPOD_POD_ID") or state().get("id"):
         raise ValueError("A pod is already configured. Use status/start or terminate it before deploying")
     payload = {
         "name": "qwen4-5090",
         "cloud": "SECURE",
-        "image": required(settings, "RUNPOD_IMAGE"),
+        "image": runtime_image(settings, runtime),
         "gpu": {
             "id": "NVIDIA GeForce RTX 5090",
             "count": 1,
@@ -150,6 +158,30 @@ def deploy(settings):
     pod = api(settings, "/pods", payload)
     save(pod["id"], started)
     print(json.dumps(pod_summary(pod), indent=2))
+
+
+def switch_image(settings, image):
+    if not re.fullmatch(r"[a-z0-9./_-]+@sha256:[a-f0-9]{64}", image):
+        raise ValueError("Supply a container image pinned to a sha256 digest")
+    current = pod_id(settings)
+    path = "/pods/" + quote(current, safe="")
+    previous = api(settings, path)
+    if previous["image"] == image:
+        print("The Pod already uses that image.")
+        return
+    if previous["status"] != "RUNNING":
+        raise RuntimeError("Start the configured Pod before switching its image")
+    volume = required(settings, "RUNPOD_VOLUME_ID")
+    if not any(m["volumeId"] == volume and m["path"] == "/runpod-volume"
+               for m in previous["mounts"]["network"]):
+        raise RuntimeError("The configured model volume is missing from the Pod")
+    print(f"Previous image: {previous['image']}", flush=True)
+    requested = time.time()
+    updated = api(settings, path, {"image": image}, method="PATCH")
+    if updated["image"] != image:
+        raise RuntimeError("The Pod did not return the requested image")
+    save(current, requested)
+    print(json.dumps(pod_summary(updated), indent=2))
 
 
 def exec_pod(settings, path, command):
@@ -312,17 +344,24 @@ def opencode(settings, arguments, *, vision=False):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
-    for name in ("volumes", "volume-create", "deploy", "status", "start", "stop",
+    for name in ("volumes", "volume-create", "status", "start", "stop",
                  "restart", "diagnose", "tunnel", "smoke"):
         commands.add_parser(name)
     commands.add_parser("terminate").add_argument("--yes", action="store_true", required=True)
     commands.add_parser("wait").add_argument("--timeout", type=int, default=300)
-    commands.add_parser("opencode").add_argument("args", nargs=argparse.REMAINDER)
+    runtimes = ("qwengine", "vllm")
+    commands.add_parser("deploy").add_argument("--runtime", choices=runtimes, default="qwengine")
+    commands.add_parser("switch").add_argument("runtime", choices=runtimes)
+    launch = commands.add_parser("opencode")
+    launch.add_argument("--runtime", choices=runtimes, default="qwengine")
+    launch.add_argument("args", nargs=argparse.REMAINDER)
     args = parser.parse_args()
     settings = config()
     command = args.command
     if command == "deploy":
-        deploy(settings)
+        deploy(settings, args.runtime)
+    elif command == "switch":
+        switch_image(settings, runtime_image(settings, args.runtime))
     elif command == "volumes":
         print(json.dumps(api(settings, "/network-volumes"), indent=2))
     elif command == "volume-create":
@@ -338,7 +377,9 @@ def main():
     elif command == "smoke":
         smoke(settings)
     elif command == "opencode":
-        return opencode(settings, args.args)
+        if args.runtime == "vllm":
+            settings["QW_CONTEXT"] = settings.get("VLLM_CONTEXT", "8192")
+        return opencode(settings, args.args, vision=args.runtime == "vllm")
     else:
         current = pod_id(settings)
         path = "/pods/" + quote(current, safe="")

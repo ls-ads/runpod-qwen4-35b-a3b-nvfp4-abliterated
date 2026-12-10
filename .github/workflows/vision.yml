@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [experiment/vllm-vision]
-    paths: [Dockerfile.vllm, 'deploy/**', '.dockerignore', '.github/workflows/vision.yml']
+    paths: [Dockerfile.vllm, 'deploy/start-vllm.sh', 'deploy/vllm-model.py']
 permissions:
   contents: read
   packages: write
