@@ -182,4 +182,40 @@ On the same 5090, qwengine recovered three planted codes from the start, middle 
 
 At 32,759 prompt tokens, the server generated nine tokens and ended with `finish_reason=length`, even with a 64-token output budget. Oversized input returned HTTP 400 `context_length_exceeded`. The 32,768-token ceiling includes chat formatting, tool definitions, conversation history and output.
 
-This qwengine build serves text only. The live endpoint rejected one or two small PNGs, a 1024×1024 PNG, WAV and MP4 with HTTP 400 `modality_not_supported`. An OpenCode PNG attachment surfaced the same rejection. Use extracted text for PDFs or choose vLLM for direct image input. [Pinned qwengine request handling](https://github.com/satellitedown/qwengine/blob/c1a62a3a3608133bd67b91aabde4379273b08288/src/serve/openai_chat_request.cpp)
+This qwengine build serves text only and caps HTTP request bodies at 8 MiB. The live endpoint rejected one or two small PNGs, a 1024×1024 PNG, WAV and MP4 with HTTP 400 `modality_not_supported`. An OpenCode PNG attachment surfaced the same rejection. Use extracted text for PDFs or choose vLLM for direct image input. [Pinned qwengine request handling](https://github.com/satellitedown/qwengine/blob/c1a62a3a3608133bd67b91aabde4379273b08288/src/serve/openai_chat_request.cpp)
+
+### Recorded vLLM baseline
+
+Measured December 10, 2026, on the same warm RTX 5090 in `EUR-NO-1` with GuideLLM 0.9.0 in WSL through SSH. Both baselines use the same checkpoint, synthetic seed, 90-second measurement windows, temperature 0 and reasoning off. This vLLM image runs with an 8,192-token context, FP8 KV, eager execution, one active sequence, 2,048 batched tokens and no speculative decoder. The document profile uses **7,168** input tokens to fit this context. The qwengine document result uses **16,384**.
+
+| Workload | Streams | TTFT p50 | TTFT p95 | End-to-end p95 | Output tok/s | Completed / errors / incomplete |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Short (256 input / 128 output budget) | 1 | 403 ms | 430 ms | 10.97 s | 11.8 | 9 / 0 / 1 |
+| Coding (4,096 / 256) | 1 | 759 ms | 837 ms | 25.42 s | 8.5 | 3 / 0 / 1 |
+| Document (7,168 / 256) | 1 | 1.20 s | 1.22 s | 21.97 s | 10.8 | 4 / 0 / 1 |
+| Concurrency sweep (4,096 / 256) | 1 | 536 ms | 540 ms | 21.48 s | 9.9 | 4 / 0 / 1 |
+| Concurrency sweep (4,096 / 256) | 2 | 20.63 s | 21.23 s | 41.10 s | 11.4 | 4 / 0 / 2 |
+| Concurrency sweep (4,096 / 256) | 4 | 23.34 s | 54.03 s | 75.09 s | 11.5 | 5 / 0 / 4 |
+| Concurrency sweep (4,096 / 256) | 8 | 21.53 s | 60.85 s | 80.78 s | 10.9 | 4 / 0 / 8 |
+
+qwengine was about 21× faster in aggregate output throughput on short text and 25× faster on coding-length text in these runs. The vLLM sweep finished only 3–9 samples per test point, so treat its latency percentiles as directional. Higher offered concurrency mostly added queue time on the one-sequence profile. This comparison applies to the shipped configurations, including qwengine's DFlash2 and vLLM's eager execution.
+
+### vLLM image limits
+
+The deployed image accepts PNG and JPEG through OpenAI-compatible inline image data. It also passed an image attachment test through OpenCode. Video input is disabled in this profile, and the output is text. Each point below is a single request with generated color swatches and a short question. Prompt tokens include the image, text and chat formatting.
+
+| Input | Prompt tokens | Result | First token |
+| --- | ---: | --- | ---: |
+| One 64×64 PNG | 106 | Correct color | 0.68 s |
+| One 1024×1024 PNG | 1,066 | Correct color | 0.71 s |
+| One 1536×1024 JPEG | 1,578 | Correct color | 0.71 s |
+| Two 1024×1024 PNGs | 2,092 | Both colors in order | 0.78 s |
+| One 2048×2048 PNG | 4,138 | Correct color | 1.30 s |
+| One 2880×2880 PNG | 8,142 | Correct color | 2.44 s |
+| One 2912×2912 PNG | 8,323 | HTTP 400, over context | — |
+| One 4096×4096 PNG | 16,426 | HTTP 400, over context | — |
+| Two 2048×2048 PNGs | 8,236 | HTTP 400, over context | — |
+| One 2048×2048 PNG and about 7,168 text tokens | 11,306 | HTTP 400, over context | — |
+| Three 64×64 PNGs | — | HTTP 400, exceeds two-image count | — |
+
+The 2880×2880 pass is specific to this square image and short prompt. Two 1024×1024 inputs left much more context for conversation history and output. Complex scenes and actual photo-tagging quality were outside this smoke test.

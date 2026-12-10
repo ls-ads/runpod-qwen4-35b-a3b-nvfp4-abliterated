@@ -11,7 +11,7 @@ import sys
 import tempfile
 from urllib.request import urlopen
 
-from pod import MODEL, ROOT, config, endpoint, port, required
+from pod import MODEL, ROOT, config, endpoint, port, required, runtime_image
 
 MODEL_REPO = "satellitedown/Qwen4-35B-A3B-NVFP4-Abliterated"
 REVISION = "e0eb70d36f6607602cb8c8c709c8edb9ef282dc3"
@@ -97,9 +97,8 @@ def main():
         "profile": args.profile, "seconds_per_strategy": args.seconds, "seed": 42,
         "input_tokens": input_tokens, "output_token_budget": output_tokens,
         "reasoning_effort": args.reasoning, "runtime": runtime, "context_limit": context,
-        "configured_deployment": {name: settings.get(name) for name in
-                                  ("RUNPOD_IMAGE", "QW_CONTEXT", "QW_KV",
-                                   "QW_PREFILL_CHUNK", "QW_SPEC", "RUNPOD_VOLUME_TYPE")},
+        "configured_image": runtime_image(settings, runtime) if vllm else settings.get("RUNPOD_IMAGE"),
+        "configured_volume_type": settings.get("RUNPOD_VOLUME_TYPE"),
     }, indent=2) + "\n", encoding="utf-8")
 
     with tempfile.TemporaryDirectory() as temp:
