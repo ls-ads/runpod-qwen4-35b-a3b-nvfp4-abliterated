@@ -217,7 +217,7 @@ def wait_ready(settings, timeout):
         except HTTPError as error:
             if error.code not in {502, 503, 504}:
                 raise
-        except (URLError, TimeoutError):
+        except (URLError, TimeoutError, ConnectionError):
             pass
         time.sleep(1)
     raise RuntimeError("Timed out waiting for the endpoint. Check tunnel and Pod logs.")

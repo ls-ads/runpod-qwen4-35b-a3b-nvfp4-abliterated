@@ -11,7 +11,7 @@ The `experiment/vllm-vision` branch serves the same pinned NVFP4 checkpoint with
 3. Reopen `python pod.py tunnel`. In a second terminal, run `python pod.py wait --timeout 1800` and `python vision.py smoke`. The smoke test checks authenticated text, one small image, one larger image, two images, and the configured image-count limit using generated color swatches.
 4. Launch the image-enabled profile with `python vision.py opencode` from the directory containing the files you want OpenCode to see. Use `python vision.py restore` to restore the original image, then reopen the SSH tunnel.
 
-The test uses vLLM's Qwen4 image and the checkpoint's native vision processor. Visual constraints and latency need validation on the deployed GPU. [vLLM Qwen4 recipe](https://recipes.vllm.ai/Qwen/Qwen4-35B-A3B) · [Checkpoint details](https://huggingface.co/satellitedown/Qwen4-35B-A3B-NVFP4-Abliterated)
+The live RTX 5090 test in `EUR-NO-1` passed authentication, text, a 64×64 PNG, a 1024×1024 PNG, and two PNGs. The third attachment returned HTTP 400 as configured. The built image used digest `sha256:73bf5e873bea1e50f6cef2199c8963c6cc284c978325b0128478d7f1010fa02d`. The first switch took about 13½ minutes from the image change to the readiness check, including the container pull, four weight shards, and GPU kernel compilation. This smoke test covers color recognition and API limits using synthetic inputs. [Image build](https://github.com/ls-ads/runpod-qwen4-35b-a3b-nvfp4-abliterated/actions/runs/48662672089) · [vLLM Qwen4 recipe](https://recipes.vllm.ai/Qwen/Qwen4-35B-A3B)
 
 ## Set up and deploy
 
