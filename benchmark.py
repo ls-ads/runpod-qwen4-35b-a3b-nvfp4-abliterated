@@ -16,7 +16,8 @@ from pod import MODEL, ROOT, config, endpoint, port, required
 MODEL_REPO = "satellitedown/Qwen4-35B-A3B-NVFP4-Abliterated"
 REVISION = "e0eb70d36f6607602cb8c8c709c8edb9ef282dc3"
 TOKENIZER = {
-    "tokenizer.json": "acfb8b5f1aefe5b6705cb33f4bd82e0525efcd6c26658f26e15397696983262e",
+    "chat_template.jinja": "33d8fe1cbc49b3320af4afe54b00b9cb14dbf26745e2284fa601bbf46eb958e0",
+    "tokenizer.json": "acfb8b5f1aefe5b6705cb33f4bd82e0525efcd6c26658f26a15397696983262e",
     "tokenizer_config.json": "316eca8075beddb07a7b31357de252d0a208b9e550d44ec723459e46c8dafda9",
 }
 PROFILES = {
