@@ -3,3 +3,5 @@
 !deploy/bootstrap-toolkit.py
 !deploy/start.sh
 !deploy/model-cache.py
+!deploy/start-vllm.sh
+!deploy/vllm-model.py
